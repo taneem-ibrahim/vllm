@@ -18,6 +18,9 @@ use crate::hf::added_tokens::load_tokenizer_json_with_extra_tokens;
 use crate::{AddedTokens, Result, Tokenizer};
 
 mod added_tokens;
+mod pair;
+
+pub use pair::{PairSegment, PairTokenizer};
 
 static EMPTY_HF_ADDED_VOCABULARY: LazyLock<AddedVocabulary> = LazyLock::new(AddedVocabulary::new);
 
@@ -501,6 +504,25 @@ mod tests {
         )
         .expect("write tokenizer");
         path
+    }
+
+    #[test]
+    fn pair_segment_limit_keeps_whole_characters() {
+        let dir = tempdir().unwrap();
+        let path = write_tokenizer_json(
+            dir.path(),
+            "tokenizer.json",
+            &ordinary_test_tokenizer_json(false, false),
+        );
+        let tokenizer = super::PairTokenizer::new(HfTokenizer::from_file(&path).unwrap());
+        let query = tokenizer.segment("a🙂b", std::num::NonZeroUsize::new(2)).unwrap();
+        // This byte-level checkpoint splits the emoji across several tokens.
+        assert_eq!(query.text, "a");
+        let document = tokenizer.segment("b", None).unwrap();
+        let pair = tokenizer.pair(query, document, false, None).unwrap();
+        let reference = HfTokenizer::from_file(&path).unwrap().encode(("a", "b"), false).unwrap();
+        assert_eq!(pair.get_ids(), reference.get_ids());
+        assert_eq!(pair.get_type_ids(), &[0, 1]);
     }
 
     fn assert_ordinary_matches_added_empty(
